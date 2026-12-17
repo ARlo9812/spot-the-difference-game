@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dua Gambar — Spot the Difference</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: Georgia, 'Times New Roman', serif; background: #14213d; color: #f4f1de;
+         min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 18px; }
+  h1 { font-size: 34px; letter-spacing: 1px; color: #fca311; }
+  .sub { opacity: .85; margin: 4px 0 14px; font-style: italic; }
+  #hud { display: flex; gap: 26px; font-size: 19px; margin-bottom: 12px; flex-wrap: wrap; justify-content: center; }
+  #hud b { color: #fca311; }
+  #boards { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; }
+  .board { background: #fff; border: 5px solid #fca311; border-radius: 10px; overflow: hidden; cursor: crosshair; }
+  .board svg { display: block; width: min(44vw, 520px); height: auto; user-select: none; -webkit-user-select: none; }
+  #msg { min-height: 30px; font-size: 20px; margin: 14px 0 8px; text-align: center; }
+  button { font: inherit; font-size: 17px; background: #fca311; color: #14213d; border: 0;
+           padding: 9px 22px; border-radius: 999px; cursor: pointer; font-weight: bold; margin: 0 5px; }
+  button:hover { background: #ffb703; }
+  .shake { animation: sh .35s; }
+  @keyframes sh { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+</style>
+</head>
+<body>
+<h1>DUA GAMBAR</h1>
+<p class="sub">Two pictures, almost the same. Click every difference — on either picture.</p>
+<div id="hud">
+  <span>Level <b id="lvl">1 / 3</b></span>
+  <span>Found <b id="found">0 / 5</b></span>
+  <span>Score <b id="score">0</b></span>
+  <span>Time <b id="time">90</b>s</span>
+  <span>Mistakes <b id="miss">0</b></span>
+</div>
+<div id="boards">
+  <div class="board" id="left"></div>
+  <div class="board" id="right"></div>
+</div>
+<p id="msg">Find 5 differences before the clock runs out. Wrong clicks cost 5 seconds.</p>
+<div>
+  <button id="hint">Hint (−50)</button>
+  <button id="restart">Restart level</button>
+</div>
+
+<script>
+'use strict';
+/* Dua Gambar — an original spot-the-difference game.
+   Each level is one hand-drawn SVG scene rendered twice; the right copy
+   applies a small list of edits. A difference is a circle in scene
+   coordinates, so a click on either board can claim it. Fully offline:
+   no assets, no fonts, no network. */
+
+// ---------- scene painters (pure functions of the edit set) ----------
+function sky(edits) {
+  let s = '<rect width="520" height="380" fill="#aee1f9"/>';
+  s += '<circle cx="452" cy="58" r="34" fill="' + (edits.sun ? '#e63946' : '#ffd60a') + '"/>';
+  s += '<g fill="#ffffff"><ellipse cx="105" cy="62" rx="52" ry="20"/><ellipse cx="140" cy="50" rx="36" ry="17"/>';
+  if (!edits.cloud) s += '<ellipse cx="300" cy="44" rx="44" ry="16"/><ellipse cx="330" cy="35" rx="28" ry="13"/>';
+  s += '</g>';
+  if (edits.bird) s += '<path d="M210 92 q10 -12 20 0 q10 -12 20 0" stroke="#14213d" stroke-width="3" fill="none"/>';
+  else s += '<path d="M210 92 q10 -12 20 0 q10 -12 20 0" stroke="#14213d" stroke-width="3" fill="none"/>' +
+            '<path d="M268 118 q8 -10 16 0 q8 -10 16 0" stroke="#14213d" stroke-width="3" fill="none"/>';
+  return s;
+}
+function hills(edits) {
+  let s = '<path d="M0 250 Q130 180 270 238 T520 225 V380 H0 Z" fill="#7fb069"/>';
+  s += '<path d="M0 300 Q170 255 340 292 T520 285 V380 H0 Z" fill="#588157"/>';
+  const flowers = [[60,330],[120,352],[205,338],[300,356],[405,340],[470,358],[160,318],[355,322]];
+  flowers.forEach(function (f, i) {
+    if (edits.flower && i === 3) return;
+    const c = (edits.petal && i === 0) ? '#4361ee' : '#ef476f';
+    s += '<g><circle cx="' + f[0] + '" cy="' + f[1] + '" r="6" fill="' + c + '"/>' +
+         '<circle cx="' + f[0] + '" cy="' + f[1] + '" r="2.4" fill="#ffd60a"/></g>';
+  });
+  return s;
+}
+function house(edits) {
+  let s = '<rect x="70" y="205" width="150" height="105" fill="#f4f1de" stroke="#8a5a44" stroke-width="3"/>';
+  s += '<path d="M55 208 L145 140 L235 208 Z" fill="' + (edits.roof ? '#4361ee' : '#bc4749') + '"/>';
+  if (!edits.chimney) s += '<rect x="188" y="150" width="20" height="38" fill="#8a5a44"/>';
+  s += '<rect x="128" y="248" width="36" height="62" fill="#6a4c93"/>';
+  s += '<circle cx="' + (edits.knob ? 136 : 156) + '" cy="280" r="4" fill="#ffd60a"/>';
+  s += '<rect x="86" y="224" width="30" height="30" fill="#90e0ef" stroke="#8a5a44" stroke-width="3"/>';
+  s += '<path d="M86 239 H116 M101 224 V254" stroke="#8a5a44" stroke-width="2"/>';
+  if (!edits.window) {
+    s += '<rect x="176" y="224" width="30" height="30" fill="#90e0ef" stroke="#8a5a44" stroke-width="3"/>' +
+         '<path d="M176 239 H206 M191 224 V254" stroke="#8a5a44" stroke-width="2"/>';
+  }
+  return s;
+}
+function tree(edits) {
+  let s = '<rect x="392" y="238" width="18" height="72" fill="#7f4f24"/>';
+  s += '<circle cx="401" cy="200" r="52" fill="#2d6a4f"/><circle cx="362" cy="224" r="34" fill="#40916c"/>' +
+       '<circle cx="440" cy="224" r="34" fill="#40916c"/>';
+  const apples = [[378,188],[420,178],[401,222],[445,232],[360,238]];
+  apples.forEach(function (a, i) {
+    if (edits.apple && i === 2) return;
+    s += '<circle cx="' + a[0] + '" cy="' + a[1] + '" r="7" fill="#e63946"/>';
+  });
+  if (!edits.swing) s += '<path d="M440 248 V300" stroke="#8a5a44" stroke-width="3"/>' +
+                          '<rect x="424" y="300" width="34" height="7" fill="#bc4749"/>';
+  return s;
+}
+function cat(edits) {
+  const x = edits.cat ? 300 : 262, y = 318;
+  let s = '<g><ellipse cx="' + x + '" cy="' + y + '" rx="26" ry="15" fill="#f4a259"/>' +
+          '<circle cx="' + (x + 24) + '" cy="' + (y - 12) + '" r="13" fill="#f4a259"/>' +
+          '<path d="M' + (x + 15) + ' ' + (y - 22) + ' l4 -11 l7 9 M' + (x + 27) + ' ' + (y - 23) +
+          ' l6 -10 l5 10" fill="#f4a259"/>' +
+          '<circle cx="' + (x + 28) + '" cy="' + (y - 13) + '" r="2" fill="#14213d"/>' +
+          '<path d="M' + (x - 24) + ' ' + y + ' q-20 -4 -16 -24" stroke="#f4a259" stroke-width="6" fill="none"/></g>';
+  if (!edits.bowl) s += '<path d="M310 336 h34 l-6 12 h-22 Z" fill="#4361ee"/>';
+  return s;
+}
+function fence(edits) {
+  let s = '';
+  for (let i = 0; i < 7; i++) {
+    if (edits.fence && i === 5) continue;
+    const x = 238 + i * 26;
+    s += '<rect x="' + x + '" y="262" width="9" height="42" fill="#e9c46a"/>';
+  }
+  s += '<rect x="234" y="274" width="176" height="7" fill="#e9c46a"/>';
+  return s;
+}
+function scene(edits) {
+  return '<svg viewBox="0 0 520 380" xmlns="http://www.w3.org/2000/svg" role="img">' +
+    sky(edits) + hills(edits) + fence(edits) + house(edits) + tree(edits) + cat(edits) + '</svg>';
+}
+
+// ---------- levels: edit key -> click target in scene coordinates ----------
+const LEVELS = [
+  { seconds: 90, diffs: [
+    ['sun', 452, 58, 40, 'The sun changed colour'],
+    ['window', 191, 239, 26, 'A window vanished'],
+    ['apple', 401, 222, 20, 'An apple is missing'],
+    ['cloud', 312, 42, 52, 'A cloud drifted away'],
+    ['flower', 300, 356, 18, 'A flower disappeared'] ] },
+  { seconds: 80, diffs: [
+    ['roof', 145, 172, 46, 'The roof was repainted'],
+    ['chimney', 198, 168, 28, 'The chimney is gone'],
+    ['bird', 284, 114, 26, 'One bird flew off'],
+    ['swing', 441, 282, 34, 'The swing was taken down'],
+    ['knob', 146, 280, 20, 'The door knob moved'],
+    ['petal', 60, 330, 18, 'A flower changed colour'] ] },
+  { seconds: 70, diffs: [
+    ['cat', 281, 312, 52, 'The cat moved'],
+    ['bowl', 327, 340, 26, 'The food bowl is missing'],
+    ['fence', 372, 283, 28, 'A fence post is gone'],
+    ['sun', 452, 58, 40, 'The sun changed colour'],
+    ['window', 191, 239, 26, 'A window vanished'],
+    ['apple', 401, 222, 20, 'An apple is missing'],
+    ['cloud', 312, 42, 52, 'A cloud drifted away'] ] }
+];
+
+// ---------- game state ----------
+let level = 0, score = 0, misses = 0, found = new Set(), timeLeft = 0, timer = null, over = false;
+const $ = function (id) { return document.getElementById(id); };
+
+function editsFor(lv) {
+  const e = {};
+  LEVELS[lv].diffs.forEach(function (d) { e[d[0]] = true; });
+  return e;
+}
+function rings() {
+  let s = '';
+  LEVELS[level].diffs.forEach(function (d, i) {
+    if (found.has(i)) s += '<circle cx="' + d[1] + '" cy="' + d[2] + '" r="' + d[3] +
+      '" fill="none" stroke="#e63946" stroke-width="4"/>';
+  });
+  return s;
+}
+function draw() {
+  const base = scene({});
+  const changed = scene(editsFor(level));
+  $('left').innerHTML = base.replace('</svg>', rings() + '</svg>');
+  $('right').innerHTML = changed.replace('</svg>', rings() + '</svg>');
+  $('lvl').textContent = (level + 1) + ' / ' + LEVELS.length;
+  $('found').textContent = found.size + ' / ' + LEVELS[level].diffs.length;
+  $('score').textContent = score;
+  $('miss').textContent = misses;
+  $('time').textContent = timeLeft;
+}
+function say(t) { $('msg').textContent = t; }
+function startLevel(lv) {
+  level = lv; found = new Set(); over = false;
+  timeLeft = LEVELS[lv].seconds;
+  clearInterval(timer);
+  timer = setInterval(function () {
+    if (over) return;
+    timeLeft--;
+    $('time').textContent = timeLeft;
+    if (timeLeft <= 0) endLevel(false);
+  }, 1000);
+  say('Level ' + (lv + 1) + ': find ' + LEVELS[lv].diffs.length + ' differences.');
+  draw();
+}
+function endLevel(won) {
+  over = true; clearInterval(timer);
+  if (won) {
+    const bonus = timeLeft * 10;
+    score += bonus;
+    if (level + 1 < LEVELS.length) {
+      say('Level clear! Time bonus +' + bonus + '. Next level in 2 seconds…');
+      draw();
+      setTimeout(function () { startLevel(level + 1); }, 2000);
+    } else {
+      say('You found them all! Final score ' + score + ' with ' + misses + ' mistakes. Press Restart to play again.');
+      level = 0; draw();
+    }
+  } else {
+    say('Time up! You found ' + found.size + ' of ' + LEVELS[level].diffs.length +
+        '. Press Restart level to try again.');
+    draw();
+  }
+}
+function clickBoard(ev) {
+  if (over) return;
+  const svg = ev.currentTarget.querySelector('svg');
+  const r = svg.getBoundingClientRect();
+  const x = (ev.clientX - r.left) / r.width * 520;
+  const y = (ev.clientY - r.top) / r.height * 380;
+  const diffs = LEVELS[level].diffs;
+  for (let i = 0; i < diffs.length; i++) {
+    const d = diffs[i];
+    if (!found.has(i) && Math.hypot(x - d[1], y - d[2]) <= d[3] + 8) {
+      found.add(i); score += 100;
+      say('Found it — ' + d[4] + '. +' + 100);
+      draw();
+      if (found.size === diffs.length) endLevel(true);
+      return;
+    }
+  }
+  misses++; timeLeft = Math.max(0, timeLeft - 5); score = Math.max(0, score - 25);
+  say('Not there. −5 seconds, −25 points.');
+  ev.currentTarget.classList.remove('shake');
+  void ev.currentTarget.offsetWidth;
+  ev.currentTarget.classList.add('shake');
+  draw();
+  if (timeLeft <= 0) endLevel(false);
+}
+$('left').addEventListener('click', clickBoard);
+$('right').addEventListener('click', clickBoard);
+$('restart').addEventListener('click', function () { startLevel(level); });
+$('hint').addEventListener('click', function () {
+  if (over) return;
+  const diffs = LEVELS[level].diffs;
+  for (let i = 0; i < diffs.length; i++) {
+    if (!found.has(i)) {
+      score = Math.max(0, score - 50);
+      const d = diffs[i];
+      const where = (d[2] < 130 ? 'top' : d[2] > 270 ? 'bottom' : 'middle') + '-' +
+                    (d[1] < 180 ? 'left' : d[1] > 350 ? 'right' : 'centre');
+      say('Hint: look at the ' + where + ' of the picture. −50 points.');
+      draw();
+      return;
+    }
+  }
+});
+startLevel(0);
+</script>
+</body>
+</html>
